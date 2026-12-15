@@ -3,12 +3,10 @@
 -- ==========================================
 task.wait(0.3)
 
-local Config = {
+local LoaderConfig = {
 	BaseRawUrl = "https://raw.githubusercontent.com/thepro2324/script/main/",
 	Scripts = {
 		"src/ActionUtility.luau"
-		-- אפשר להוסיף קבצים נוספים כאן לפי הסדר, למשל:
-		-- "src/AnotherModule.luau",
 	},
 	Retries = 2,
 	RetryDelay = 1.2
@@ -35,11 +33,11 @@ local function getRawContent(url)
 	return res.Body
 end
 
-local function runFile(relativePath)
+local function executeFile(relativePath)
 	assert(type(loadstring) == "function", "loadstring לא זמין באקסקיוטר")
 
 	local cleanPath = tostring(relativePath):gsub("^/", "")
-	local url = Config.BaseRawUrl .. cleanPath
+	local url = LoaderConfig.BaseRawUrl .. cleanPath
 	local raw = getRawContent(url)
 
 	local code = raw:gsub("^\239\187\191", ""):match("^%s*(.-)%s*$") or raw
@@ -60,24 +58,24 @@ local function runFile(relativePath)
 	end)
 end
 
-for _, scriptPath in ipairs(Config.Scripts) do
-	local success = false
+for _, scriptPath in ipairs(LoaderConfig.Scripts) do
+	local loaded = false
 	local lastErr = nil
 
-	for attempt = 1, Config.Retries + 1 do
-		local ok, err = pcall(runFile, scriptPath)
+	for attempt = 1, LoaderConfig.Retries + 1 do
+		local ok, err = pcall(executeFile, scriptPath)
 		if ok then
-			success = true
+			loaded = true
 			break
 		end
 		lastErr = err
 		warn(string.format("[Loader] %s | ניסיון %d נכשל: %s", tostring(scriptPath), attempt, tostring(err)))
-		if attempt <= Config.Retries then
-			task.wait(Config.RetryDelay)
+		if attempt <= LoaderConfig.Retries then
+			task.wait(LoaderConfig.RetryDelay)
 		end
 	end
 
-	if not success then
+	if not loaded then
 		warn("[Loader] לא הצליח להפעיל את: " .. tostring(scriptPath) .. " | " .. tostring(lastErr))
 	end
 end
