@@ -3,7 +3,7 @@
 -- ==========================================
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
@@ -11,68 +11,110 @@ if not LocalPlayer then
 end
 
 local Config = {
-	HighJumpPower = 110,
-	HighJumpEnabled = true,
-	TeleportDistance = 25,
+	HighJumpPower = 120,
+	TeleportHeightOffset = 3,
 	AutoClickerEnabled = false,
-	AutoClickerInterval = 0.08,
+	AutoClickerInterval = 0.10, -- 100 מאיות השנייה
 	Keys = {
 		HighJump = Enum.KeyCode.G,
-		Teleport = Enum.KeyCode.T,
+		TeleportRandomPlayer = Enum.KeyCode.T,
 		AutoClicker = Enum.KeyCode.R
 	}
 }
 
-local function getHumanoidAndRoot()
-	local character = LocalPlayer.Character
-	if not character then
+local function getCharacterParts(player)
+	local char = player and player.Character
+	if not char then
 		return nil, nil
 	end
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	local root = character:FindFirstChild("HumanoidRootPart")
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
 	return humanoid, root
 end
 
-local function doHighJump()
-	if not Config.HighJumpEnabled then
+-- [G] הפיכת הקפיצה לגבוהה וביצוע קפיצה
+local function triggerHighJump()
+	local humanoid, root = getCharacterParts(LocalPlayer)
+	if not humanoid or not root or humanoid.Health <= 0 then
 		return
 	end
-	local humanoid, root = getHumanoidAndRoot()
-	if humanoid and root and humanoid.Health > 0 then
-		humanoid.UseJumpPower = true
-		humanoid.JumpPower = Config.HighJumpPower
-		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-		root.AssemblyLinearVelocity = Vector3.new(
-			root.AssemblyLinearVelocity.X,
-			math.max(root.AssemblyLinearVelocity.Y, Config.HighJumpPower),
-			root.AssemblyLinearVelocity.Z
-		)
-	end
+
+	humanoid.UseJumpPower = true
+	humanoid.JumpPower = Config.HighJumpPower
+	humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+	root.AssemblyLinearVelocity = Vector3.new(
+		root.AssemblyLinearVelocity.X,
+		math.max(root.AssemblyLinearVelocity.Y, Config.HighJumpPower),
+		root.AssemblyLinearVelocity.Z
+	)
 end
 
-local function doForwardTeleport()
-	local humanoid, root = getHumanoidAndRoot()
-	if humanoid and root and humanoid.Health > 0 then
-		local lookDir = root.CFrame.LookVector
-		local flatDir = Vector3.new(lookDir.X, 0, lookDir.Z)
-		if flatDir.Magnitude > 0.001 then
-			flatDir = flatDir.Unit
-		else
-			flatDir = Vector3.new(0, 0, -1)
-		end
-		root.CFrame = CFrame.new(root.Position + (flatDir * Config.TeleportDistance) + Vector3.new(0, 2, 0), root.Position + (flatDir * (Config.TeleportDistance + 1)) + Vector3.new(0, 2, 0))
+-- [T] שיגור לשחקן רנדומלי בשרת
+local function teleportToRandomPlayer()
+	local myHumanoid, myRoot = getCharacterParts(LocalPlayer)
+	if not myHumanoid or not myRoot or myHumanoid.Health <= 0 then
+		return
 	end
+
+	local candidates = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local targetHumanoid, targetRoot = getCharacterParts(plr)
+			if targetHumanoid and targetRoot and targetHumanoid.Health > 0 then
+				table.insert(candidates, targetRoot)
+			end
+		end
+	end
+
+	if #candidates == 0 then
+		warn("[ActionUtility] אין שחקנים אחרים זמינים לשיגור כרגע")
+		return
+	end
+
+	local chosenRoot = candidates[math.random(1, #candidates)]
+	local targetPos = chosenRoot.Position + Vector3.new(0, Config.TeleportHeightOffset, 0)
+	myRoot.CFrame = CFrame.new(targetPos, targetPos + chosenRoot.CFrame.LookVector)
+end
+
+-- [R] קליק בודד (עכבר + ClickDetector אם קיים תחת הסמן)
+local function performSingleClick()
+	pcall(function()
+		local mousePos = UserInputService:GetMouseLocation()
+		if VirtualInputManager then
+			VirtualInputManager:SendMouseButtonEvent(mousePos.X, mousePos.Y, 0, true, game, 1)
+			VirtualInputManager:SendMouseButtonEvent(mousePos.X, mousePos.Y, 0, false, game, 1)
+		end
+
+		local cam = workspace.CurrentCamera
+		if cam and fireclickdetector then
+			local ray = cam:ViewportPointToRay(mousePos.X, mousePos.Y)
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			if LocalPlayer.Character then
+				params.FilterDescendantsInstances = { LocalPlayer.Character }
+			end
+
+			local result = workspace:Raycast(ray.Origin, ray.Direction * 500, params)
+			if result and result.Instance then
+				local clickDetector = result.Instance:FindFirstChildOfClass("ClickDetector")
+					or (result.Instance.Parent and result.Instance.Parent:FindFirstChildOfClass("ClickDetector"))
+				if clickDetector then
+					fireclickdetector(clickDetector)
+				end
+			end
+		end
+	end)
 end
 
 local function createHud()
 	local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
 	if not playerGui then
-		return
+		return nil
 	end
 
-	local oldGui = playerGui:FindFirstChild("ShadowGtrActionHud")
-	if oldGui then
-		oldGui:Destroy()
+	local existing = playerGui:FindFirstChild("ShadowGtrActionHud")
+	if existing then
+		existing:Destroy()
 	end
 
 	local screenGui = Instance.new("ScreenGui")
@@ -82,8 +124,8 @@ local function createHud()
 
 	local label = Instance.new("TextLabel")
 	label.Name = "StatusLabel"
-	label.Size = UDim2.fromOffset(310, 82)
-	label.Position = UDim2.new(0, 16, 0.5, -41)
+	label.Size = UDim2.fromOffset(320, 88)
+	label.Position = UDim2.new(0, 16, 0.5, -44)
 	label.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
 	label.BackgroundTransparency = 0.2
 	label.TextColor3 = Color3.fromRGB(240, 244, 248)
@@ -104,18 +146,17 @@ local function createHud()
 	padding.PaddingRight = UDim.new(0, 10)
 	padding.Parent = label
 
-	local function refreshText()
-		local acState = Config.AutoClickerEnabled and "ON" or "OFF"
+	local function refreshHud()
+		local stateText = Config.AutoClickerEnabled and "ON (100ms)" or "OFF"
 		label.Text = string.format(
-			"SHADOW-GTR | ActionUtility\n[G] High Jump (%d)\n[T] Teleport (+%d)\n[R] AutoClicker: %s",
+			"SHADOW-GTR | ActionUtility\n[G] High Jump (%d)\n[T] TP Random Player\n[R] AutoClicker: %s",
 			Config.HighJumpPower,
-			Config.TeleportDistance,
-			acState
+			stateText
 		)
 	end
 
-	refreshText()
-	return refreshText
+	refreshHud()
+	return refreshHud
 end
 
 local refreshHud = createHud()
@@ -126,13 +167,13 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 
 	if input.KeyCode == Config.Keys.HighJump then
-		doHighJump()
-	elseif input.KeyCode == Config.Keys.Teleport then
-		doForwardTeleport()
+		pcall(triggerHighJump)
+	elseif input.KeyCode == Config.Keys.TeleportRandomPlayer then
+		pcall(teleportToRandomPlayer)
 	elseif input.KeyCode == Config.Keys.AutoClicker then
 		Config.AutoClickerEnabled = not Config.AutoClickerEnabled
 		if refreshHud then
-			refreshHud()
+			pcall(refreshHud)
 		end
 	end
 end)
@@ -140,35 +181,10 @@ end)
 task.spawn(function()
 	while true do
 		if Config.AutoClickerEnabled then
-			pcall(function()
-				local mousePos = UserInputService:GetMouseLocation()
-				local cam = workspace.CurrentCamera
-				if cam then
-					local ray = cam:ViewportPointToRay(mousePos.X, mousePos.Y)
-					local params = RaycastParams.new()
-					params.FilterType = Enum.RaycastFilterType.Exclude
-					if LocalPlayer.Character then
-						params.FilterDescendantsInstances = { LocalPlayer.Character }
-					end
-					local result = workspace:Raycast(ray.Origin, ray.Direction * 500, params)
-					if result and result.Instance then
-						local clickDetector = result.Instance:FindFirstChildOfClass("ClickDetector")
-							or (result.Instance.Parent and result.Instance.Parent:FindFirstChildOfClass("ClickDetector"))
-						if clickDetector and fireclickdetector then
-							fireclickdetector(clickDetector)
-						end
-					end
-				end
-			end)
+			performSingleClick()
 		end
 		task.wait(Config.AutoClickerInterval)
 	end
 end)
 
-RunService.Heartbeat:Connect(function()
-	if not LocalPlayer:FindFirstChildOfClass("PlayerGui"):FindFirstChild("ShadowGtrActionHud") and refreshHud then
-		refreshHud()
-	end
-end)
-
-print("[ActionUtility] SHADOW-GTR נטען בהצלחה!")
+print("[ActionUtility] מוכן: G קפיצה גבוהה | T שחקן רנדומלי | R אוטוקליקר 100ms")
